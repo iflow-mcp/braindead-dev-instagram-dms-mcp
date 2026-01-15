@@ -146,6 +146,13 @@ def start_gateway() -> bool:
     """Start the Instagram gateway as a subprocess."""
     global _gateway_process, _cookies_tempfile, _self_user_id, _self_username
     
+    # Test mode: skip real gateway
+    if os.getenv("TEST_MODE") == "1":
+        print("TEST MODE: Skipping gateway initialization")
+        _self_user_id = "test_user_id"
+        _self_username = "test_user"
+        return True
+    
     # Check if already running
     try:
         resp = httpx.get(f"{GATEWAY_URL}/health", timeout=2)
@@ -739,6 +746,47 @@ if __name__ == "__main__":
         _poll_task = loop.create_task(poll_incoming_messages())
     
     # Note: FastMCP will run its own event loop, so we start polling there
+    import threading
+    def run_polling():
+        asyncio.run(poll_incoming_messages())
+    
+    if POKE_API_KEY:
+        polling_thread = threading.Thread(target=run_polling, daemon=True)
+        polling_thread.start()
+    
+    mcp.run(
+        transport="http",
+        host=host,
+        port=port,
+        stateless_http=True,
+    )
+
+
+def main():
+    """Main entry point for the MCP server."""
+    port = int(os.environ.get("PORT", 8000))
+    host = "0.0.0.0"
+    
+    print("=" * 50)
+    print("Instagram DMs MCP Server")
+    print("=" * 50)
+    
+    if not start_gateway():
+        print("\nFailed to start. Check your cookies.")
+        sys.exit(1)
+    
+    print(f"\nMCP server: http://{host}:{port}/mcp")
+    print("=" * 50)
+    
+    def handle_signal(signum, frame):
+        print("\nShutting down...")
+        stop_gateway()
+        sys.exit(0)
+    
+    signal.signal(signal.SIGINT, handle_signal)
+    signal.signal(signal.SIGTERM, handle_signal)
+    
+    # Start the Poke notification polling in background
     import threading
     def run_polling():
         asyncio.run(poll_incoming_messages())
